@@ -170,11 +170,10 @@ LAF hg_make_inv_bam STR_VAR src = ~mhobg1~ dst = ~hgprinv~ END
 // ---------------------------------------------------------------- race data
 OUTER_SET race_hob = IDS_OF_SYMBOL (~race~ ~HOBGOBLIN~)
 ACTION_IF race_hob < 0 BEGIN FAIL @4 END
-OUTER_SET name_ref = RESOLVE_STR_REF (@10)
-OUTER_SET desc_ref = RESOLVE_STR_REF (@11)
-OUTER_SET upper_ref = RESOLVE_STR_REF (@12)
-APPEND ~racetext.2da~ ~HOBGOBLIN %race_hob% %name_ref% %desc_ref% %upper_ref% -1~
-  UNLESS ~^HOBGOBLIN[ %TAB%]~
+// The race's name for the record screen in every campaign's race table. No description, so
+// character creation does not offer the race: it has no creation data yet.
+LAF hg_race_text_rows INT_VAR race = race_hob name_ref = RESOLVE_STR_REF (@10) upper_ref = RESOLVE_STR_REF (@12)
+  STR_VAR label = ~HOBGOBLIN~ RET hg_race_tables = count END
 APPEND ~racefeat.2da~ ~HOBGOBLIN 1~
   UNLESS ~^HOBGOBLIN[ %TAB%]~
 
@@ -358,4 +357,4 @@ LAF hg_extend_world_scripts STR_VAR baf = ~chriz-bg-playable-races/hobgoblin/giv
 LAF hg_creature_voice INT_VAR animation = 0x8100 display = RESOLVE_STR_REF (@10)
   STR_VAR name = ~CBPRHG~ tra = ~chriz-bg-playable-races/hobgoblin/voice.tra~
   RET hg_voice_slots = slots END
-PRINT ~Hobgoblin PC: ability via %hg_world_scripts% world script(s), voice set with %hg_voice_slots% slot(s)~
+PRINT ~Hobgoblin PC: ability via %hg_world_scripts% world script(s), voice set with %hg_voice_slots% slot(s), race name in %hg_race_tables% race table(s)~

@@ -162,6 +162,74 @@ def world_script_extension(work, weidu):
     return fails
 
 
+# --- The race's name in every campaign's race table ------------------------------------
+
+RT_TP2 = r"""LAF hg_race_text_rows INT_VAR race = 111 name_ref = 4001 upper_ref = 4002 STR_VAR label = ~HOBGOBLIN~
+  RET count END
+PRINT ~RESULT RT %count%~
+"""
+RT_COLS = ["ID", "NAME", "DESCSTR", "UPPERCASE", "BIOGRAPHY"]
+
+
+def race_table(cols=RT_COLS, extra=()):
+    rows = [("HUMAN", {"ID": "1", "NAME": "100", "DESCSTR": "101", "UPPERCASE": "102"}),
+            ("HALF_ORC", {"ID": "7", "NAME": "110", "DESCSTR": "111", "UPPERCASE": "112"}),
+            ("TIEFLING", {"ID": "153", "NAME": "120", "UPPERCASE": "122", "BIOGRAPHY": "123"})] + list(extra)
+    return fg.make_2da(cols, [(label, [vals.get(c, "-1") for c in cols]) for label, vals in rows])
+
+
+@test
+def race_text_rows(work, weidu):
+    """The race gets a row in every race table CAMPAIGN.2DA names (each once, from BIFF or
+    override): its ID and names, -1 for the description and the rest, placed by column name.
+    A table that has the row keeps it; one without an ID or NAME column is left alone;
+    RACETEXT.2DA serves when there is no CAMPAIGN.2DA or the tables it names are missing.
+    Other rows stay; uninstall restores the override folder byte for byte."""
+    campaign = fg.make_2da(["WORLDSCRIPT", "RACETEXT", "CLASTEXT"],
+                           [("SOA", ["BALDUR", "RACETEXT", "CLASTEXT"]), ("TOB", ["BALDUR25", "racetext", "CLASTEXT"]),
+                            ("BG1", ["BALDUR", "BGRACTXT", "BGCLATXT"]), ("SOD", ["BDBALDUR", "SODRACE", "SODCLTXT"]),
+                            ("BP1", ["BPSCRIPT", "*", "*"])], "*")
+    moved = ["UPPERCASE", "BIOGRAPHY", "NAME", "EXTRA", "ID", "DESCSTR"]
+    with_row = race_table(extra=[("HOBGOBLIN", {"ID": "111", "NAME": "900", "DESCSTR": "901", "UPPERCASE": "902"})])
+    cases = {
+        # name: (CAMPAIGN.2DA or None, BIFF tables, override tables, tables that get the row)
+        "campaign_tables": (campaign, {"RACETEXT.2DA": race_table(), "SODRACE.2DA": with_row},
+                            {"BGRACTXT.2DA": race_table(moved)}, {"RACETEXT", "BGRACTXT"}),
+        "no_campaign_table": (None, {"RACETEXT.2DA": race_table(), "BGRACTXT.2DA": race_table()}, {}, {"RACETEXT"}),
+        "named_tables_missing": (fg.make_2da(["RACETEXT"], [("SOA", ["NOSUCHTB"])], "*"),
+                                 {"RACETEXT.2DA": race_table()}, {}, {"RACETEXT"}),
+        "no_name_column": (fg.make_2da(["RACETEXT"], [("SOA", ["ODDRACE"])], "*"),
+                           {"ODDRACE.2DA": race_table(["ID", "DESCSTR"]), "RACETEXT.2DA": race_table()}, {}, set()),
+    }
+    fails = []
+    for name, (campaign_2da, biff, override, want) in cases.items():
+        g = fg.FakeGame(work / f"rt_{name}", weidu, RT_TP2,
+                        biff={**biff, **({"CAMPAIGN.2DA": campaign_2da} if campaign_2da else {})}, override=override)
+        before = g.override()
+        out = g.install()
+        problems = []
+        if not fg.installed_ok(out) or g.results(out, "RT") != [str(len(want))]:
+            problems.append(f"results {g.results(out, 'RT')}: {out[-600:]}")
+        else:
+            for fname, data in {**biff, **override}.items():
+                path = find_ci(g.root / "override", fname)
+                got = path.read_bytes() if path else None
+                if fname.rsplit(".", 1)[0] in want:
+                    head, rows = fg.table(got) if got else ([], {})
+                    ohead, orows = fg.table(data)
+                    exp = [{"ID": "111", "NAME": "4001", "UPPERCASE": "4002"}.get(c, "-1") for c in ohead]
+                    rest = {k: v for k, v in rows.items() if k != "HOBGOBLIN"}
+                    if head != ohead or rows.get("HOBGOBLIN") != exp or rest != orows:
+                        problems.append(f"{fname}: header {head}, row {rows.get('HOBGOBLIN')}, want {exp}")
+                elif got != (data if fname in override else None):
+                    problems.append(f"{fname} changed")
+        g.uninstall()
+        if g.override() != before:
+            problems.append("uninstall did not restore the override folder")
+        fails += [f"{name}: {p}" for p in problems]
+    return fails
+
+
 # --- CHARSND.2DA layout check ---------------------------------------------------------
 
 def charsnd(labels, voices=("MALE", "FEMALE", "GROMVP")):

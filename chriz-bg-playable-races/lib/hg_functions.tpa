@@ -417,20 +417,86 @@ BEGIN
   END
 END
 
-// The world scripts named in the current CAMPAIGN.2DA buffer (column WORLDSCRIPT), upper
-// case, as the keys of `scripts`; empty without such a column.
+// The resources the campaigns in the current CAMPAIGN.2DA buffer name in column `name`
+// (e.g. WORLDSCRIPT, RACETEXT), upper case, as the keys of `values`; "*" (none for that
+// campaign) is left out. Empty without such a column.
+DEFINE_PATCH_FUNCTION hg_campaign_column
+  STR_VAR name = ~~
+  RET_ARRAY values
+BEGIN
+  CLEAR_ARRAY values
+  LPF hg_2da_column STR_VAR name RET col = column END
+  PATCH_IF (col > 0) BEGIN
+    LPF hg_2da_layout RET ncols drow nrows END
+    FOR (r = drow; r < drow + nrows; ++r) BEGIN
+      READ_2DA_ENTRY r col ncols v
+      TO_UPPER ~v~
+      PATCH_IF NOT (~%v%~ STRING_EQUAL ~*~) BEGIN
+        SPRINT $values(~%v%~) ~%v%~
+      END
+    END
+  END
+END
+
+// The world scripts named in the current CAMPAIGN.2DA buffer, as the keys of `scripts`.
 DEFINE_PATCH_FUNCTION hg_campaign_world_scripts
   RET_ARRAY scripts
 BEGIN
-  CLEAR_ARRAY scripts
-  LPF hg_2da_column STR_VAR name = ~WORLDSCRIPT~ RET wcol = column END
-  PATCH_IF (wcol > 0) BEGIN
-    LPF hg_2da_layout RET ncols drow nrows END
-    FOR (r = drow; r < drow + nrows; ++r) BEGIN
-      READ_2DA_ENTRY r wcol ncols ws
-      TO_UPPER ~ws~
-      PATCH_IF NOT (~%ws%~ STRING_EQUAL ~*~) BEGIN
-        SPRINT $scripts(~%ws%~) ~%ws%~
+  LPF hg_campaign_column STR_VAR name = ~WORLDSCRIPT~ RET_ARRAY scripts = values END
+END
+
+// Race `label` with ID `race` in every race text table the campaigns use (CAMPAIGN.2DA's
+// RACETEXT column; RACETEXT.2DA when it names none that exists), so the record screen shows
+// the name `name_ref` (`upper_ref` in capitals) in every campaign. The description and the
+// other columns get -1: character creation offers only races with a description (as the
+// tiefling or goblin rows show), and this race has no creation data. Columns are found by
+// their names. A table with a `label` row keeps it; one without ID or NAME column is left
+// alone (warned). Returns how many tables got the row.
+DEFINE_ACTION_FUNCTION hg_race_text_rows
+  INT_VAR race = 0
+          name_ref = 0 - 1
+          upper_ref = 0 - 1
+  STR_VAR label = ~~
+  RET count
+BEGIN
+  ACTION_CLEAR_ARRAY hgr_tables
+  ACTION_IF FILE_EXISTS_IN_GAME ~campaign.2da~ BEGIN
+    COPY_EXISTING - ~campaign.2da~ ~override~
+      LPF hg_campaign_column STR_VAR name = ~RACETEXT~ RET_ARRAY hgr_tables = values END
+  END
+  OUTER_SET found = 0
+  ACTION_PHP_EACH hgr_tables AS t => v BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%t%.2da~ BEGIN OUTER_SET found += 1 END
+  END
+  ACTION_IF (found = 0) BEGIN
+    ACTION_CLEAR_ARRAY hgr_tables
+    ACTION_DEFINE_ASSOCIATIVE_ARRAY hgr_tables BEGIN RACETEXT => RACETEXT END
+  END
+  OUTER_SET count = 0
+  ACTION_PHP_EACH hgr_tables AS t => v BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%t%.2da~ BEGIN
+      OUTER_SPRINT row ~~
+      OUTER_SET present = 0
+      OUTER_SET usable = 0
+      COPY_EXISTING - ~%t%.2da~ ~override~
+        COUNT_REGEXP_INSTANCES CASE_INSENSITIVE EVALUATE_REGEXP ~^%label%[ %TAB%]~ present
+        LPF hg_2da_layout RET ncols END
+        LPF hg_2da_column STR_VAR name = ~ID~ RET c_id = column END
+        LPF hg_2da_column STR_VAR name = ~NAME~ RET c_name = column END
+        LPF hg_2da_column STR_VAR name = ~UPPERCASE~ RET c_upper = column END
+        SET usable = (c_id > 0) AND (c_name > 0)
+        PATCH_IF usable AND (present = 0) BEGIN
+          SPRINT row ~%label%~
+          FOR (c = 1; c < ncols; ++c) BEGIN
+            SET val = (c = c_id) ? race : ((c = c_name) ? name_ref : ((c = c_upper) ? upper_ref : (0 - 1)))
+            SPRINT row ~%row% %val%~
+          END
+        END
+      ACTION_IF NOT usable BEGIN
+        WARN ~%t%.2DA has no ID or NAME column; no %label% row there.~
+      END ELSE ACTION_IF NOT (~%row%~ STRING_EQUAL ~~) BEGIN
+        APPEND ~%t%.2da~ ~%row%~
+        OUTER_SET count += 1
       END
     END
   END
